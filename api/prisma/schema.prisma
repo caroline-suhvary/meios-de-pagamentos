@@ -1,0 +1,151 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ProductType {
+  COURSE
+  TICKET
+}
+
+model Product {
+  id          String      @id @default(cuid())
+  slug        String      @unique
+  type        ProductType
+  title       String
+  summary     String
+  description String
+  priceCents  Int
+  currency    String      @default("BRL")
+  active      Boolean     @default(true)
+
+  // Curso
+  lessonsCount    Int?
+  durationMinutes Int?
+  instructor      String?
+
+  // Ingresso
+  eventDate DateTime?
+  venue     String?
+  city      String?
+  capacity  Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders      Order[]
+  enrollments Enrollment[]
+  tickets     Ticket[]
+
+  @@index([type, active])
+}
+
+// ---------------------------------------------------------------- Login (etapa 2)
+
+model User {
+  id        String    @id @default(cuid())
+  email     String    @unique
+  createdAt DateTime  @default(now())
+  sessions  Session[]
+  orders      Order[]
+  enrollments Enrollment[]
+  tickets     Ticket[]
+}
+
+/// Link mágico: o banco guarda só o hash do token, nunca o token.
+model LoginToken {
+  id         String    @id @default(cuid())
+  email      String
+  tokenHash  String    @unique
+  redirectTo String    @default("/")
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email, createdAt])
+}
+
+/// Sessão de quem entrou: também só o hash do token que fica no cookie.
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+// ---------------------------------------------------------------- Pagamentos (etapa 3)
+
+enum OrderStatus {
+  PENDING  // esperando o pagamento
+  PAID     // confirmado pelo provedor
+  EXPIRED  // o checkout venceu sem pagamento
+  FAILED   // não deu pra criar o pagamento
+}
+
+enum PaymentProvider {
+  STRIPE
+  MERCADO_PAGO
+}
+
+/// Um pedido = uma tentativa de compra de um produto.
+/// Preço e título são copiados do produto na hora da compra.
+model Order {
+  id           String          @id @default(cuid())
+  userId       String
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId    String
+  product      Product         @relation(fields: [productId], references: [id])
+  status       OrderStatus     @default(PENDING)
+  provider     PaymentProvider
+  /// Id do pagamento no provedor (no Stripe, o id da Checkout Session).
+  providerRef  String?         @unique
+  checkoutUrl  String?
+  amountCents  Int
+  currency     String
+  productTitle String
+  paidAt       DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  enrollment Enrollment?
+  ticket     Ticket?
+
+  @@index([userId, createdAt])
+}
+
+/// Acesso a um curso. Uma pessoa tem no máximo um acesso por curso.
+model Enrollment {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  orderId   String   @unique
+  order     Order    @relation(fields: [orderId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@unique([userId, productId])
+}
+
+/// Ingresso. O código vai dentro do QR code.
+model Ticket {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  orderId   String   @unique
+  order     Order    @relation(fields: [orderId], references: [id])
+  createdAt DateTime @default(now())
+
+  @@index([productId])
+}

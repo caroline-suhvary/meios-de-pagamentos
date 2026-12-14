@@ -1,0 +1,872 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+:root {
+  --bg: #f7f6f2;
+  --surface: #ffffff;
+  --text: #1c1b19;
+  --muted: #6b6860;
+  --border: #e4e1d8;
+  --accent: #3b3bd6;
+  --accent-ink: #ffffff;
+  --course: #e8e6ff;
+  --course-ink: #2e2aa8;
+  --ticket: #ffe9d6;
+  --ticket-ink: #a24a0b;
+  --radius: 14px;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 16px rgba(0, 0, 0, 0.04);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+main {
+  flex: 1;
+  padding-bottom: 64px;
+}
+
+a {
+  color: inherit;
+}
+
+code {
+  background: #efede6;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 0.9em;
+}
+
+.container {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+/* Header / footer */
+.site-header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.site-header__inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 64px;
+}
+
+.logo {
+  font-weight: 800;
+  font-size: 1.1rem;
+  text-decoration: none;
+  letter-spacing: -0.02em;
+}
+
+.logo span {
+  color: var(--accent);
+}
+
+.site-nav {
+  display: flex;
+  gap: 20px;
+}
+
+.site-nav a {
+  text-decoration: none;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.site-nav a:hover {
+  color: var(--text);
+}
+
+.site-footer {
+  border-top: 1px solid var(--border);
+  padding: 24px 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* Hero + filtros */
+.hero {
+  padding: 56px 0 24px;
+  max-width: 640px;
+}
+
+.hero h1 {
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  margin: 0 0 12px;
+}
+
+.hero p {
+  color: var(--muted);
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.filters {
+  display: flex;
+  gap: 8px;
+  margin: 24px 0 28px;
+}
+
+.filter {
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-decoration: none;
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+
+.filter--active {
+  background: var(--text);
+  border-color: var(--text);
+  color: var(--surface);
+}
+
+/* Grade de cards */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 20px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  text-decoration: none;
+  box-shadow: var(--shadow);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05), 0 12px 28px rgba(0, 0, 0, 0.08);
+}
+
+.card__cover {
+  height: 120px;
+  padding: 14px;
+  display: flex;
+  align-items: flex-start;
+}
+
+.card__cover--course {
+  background: linear-gradient(135deg, var(--course), #f4f3ff);
+}
+
+.card__cover--ticket {
+  background: linear-gradient(135deg, var(--ticket), #fff6ee);
+}
+
+.card__body {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.card__title {
+  font-size: 1.15rem;
+  margin: 0;
+  letter-spacing: -0.01em;
+}
+
+.card__summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.card__price {
+  margin: auto 0 0;
+  padding-top: 10px;
+  font-weight: 700;
+  font-size: 1.1rem;
+}
+
+.meta {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.badge--course {
+  background: var(--surface);
+  color: var(--course-ink);
+}
+
+.badge--ticket {
+  background: var(--surface);
+  color: var(--ticket-ink);
+}
+
+.product .badge--course {
+  background: var(--course);
+}
+
+.product .badge--ticket {
+  background: var(--ticket);
+}
+
+/* Avisos */
+.notice {
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 32px;
+  text-align: center;
+  margin-top: 32px;
+}
+
+.notice h2 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
+}
+
+.notice p {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* Pagina do produto */
+.back {
+  display: inline-block;
+  margin: 28px 0 20px;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.back:hover {
+  color: var(--text);
+}
+
+.product__layout {
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  gap: 40px;
+  align-items: start;
+}
+
+.product__title {
+  font-size: clamp(1.8rem, 4vw, 2.4rem);
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  margin: 12px 0 8px;
+}
+
+.product__summary {
+  font-size: 1.15rem;
+  color: var(--muted);
+  margin: 0 0 20px;
+}
+
+.product__description {
+  margin: 0 0 28px;
+}
+
+.details {
+  margin: 0;
+  border-top: 1px solid var(--border);
+}
+
+.details__row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 16px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.details dt {
+  color: var(--muted);
+}
+
+.details dd {
+  margin: 0;
+  font-weight: 500;
+}
+
+.buy-box {
+  position: sticky;
+  top: 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  box-shadow: var(--shadow);
+}
+
+.buy-box__price {
+  font-size: 1.8rem;
+  font-weight: 800;
+  margin: 0 0 16px;
+  letter-spacing: -0.02em;
+}
+
+.buy-box__note {
+  margin: 12px 0 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.button {
+  width: 100%;
+  font: inherit;
+  padding: 14px 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+@media (max-width: 760px) {
+  .product__layout {
+    grid-template-columns: 1fr;
+  }
+
+  .buy-box {
+    position: static;
+  }
+
+  .details__row {
+    grid-template-columns: 110px 1fr;
+  }
+}
+
+/* ---------------------------------------------------------------- Login (etapa 2) */
+a.button {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+
+.site-nav {
+  align-items: center;
+}
+
+.site-nav form {
+  margin: 0;
+}
+
+.nav-button {
+  font: inherit;
+  font-weight: 500;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.nav-button:hover {
+  color: var(--text);
+}
+
+.site-nav a.nav-cta {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.auth {
+  display: flex;
+  justify-content: center;
+  padding: 56px 0;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 32px;
+  box-shadow: var(--shadow);
+}
+
+.auth-card h1 {
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+  margin: 0 0 8px;
+}
+
+.auth-lead {
+  color: var(--muted);
+  margin: 0 0 24px;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-form label {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.auth-form input {
+  font: inherit;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  margin-bottom: 8px;
+}
+
+.auth-form input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-color: transparent;
+}
+
+.auth-form input[aria-invalid="true"] {
+  border-color: #c2341b;
+}
+
+.form-error {
+  color: #a32a14;
+  font-size: 0.9rem;
+  margin: 0 0 8px;
+}
+
+.form-error--box {
+  background: #fdecea;
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 20px;
+}
+
+.auth-sent h2 {
+  font-size: 1.15rem;
+  margin: 0 0 8px;
+}
+
+.auth-sent p {
+  margin: 0 0 12px;
+}
+
+.hint {
+  background: #f1f0fb;
+  color: var(--course-ink);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 0.9rem;
+}
+
+.auth-resend {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 16px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.link-button {
+  font: inherit;
+  color: var(--accent);
+  font-weight: 600;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.link-button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.account {
+  padding-top: 40px;
+}
+
+.account h1 {
+  font-size: clamp(1.6rem, 4vw, 2.2rem);
+  letter-spacing: -0.03em;
+  margin: 0 0 4px;
+}
+
+.account__email {
+  color: var(--muted);
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .site-nav__catalog {
+    display: none;
+  }
+
+  .site-nav {
+    gap: 16px;
+  }
+
+  .auth {
+    padding: 32px 0;
+  }
+
+  .auth-card {
+    padding: 24px;
+  }
+}
+
+/* ---------------------------------------------------------------- Pagamentos (etapa 3) */
+.muted {
+  color: var(--muted);
+}
+
+.button--inline {
+  display: inline-block;
+  width: auto;
+  text-decoration: none;
+  text-align: center;
+}
+
+a.button {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+
+a.button.button--inline {
+  display: inline-block;
+}
+
+.buy-box__hint {
+  margin: 0 0 12px;
+}
+
+.status {
+  display: inline-block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.status--pending {
+  background: #fff4d6;
+  color: #8a5a00;
+}
+
+.status--paid {
+  background: #dff5e6;
+  color: #17663a;
+}
+
+.status--expired,
+.status--failed {
+  background: #efede6;
+  color: var(--muted);
+}
+
+/* Página do pedido */
+.order {
+  max-width: 620px;
+  margin: 48px auto 0;
+}
+
+.order-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 32px;
+  margin-bottom: 20px;
+}
+
+.order-card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.9rem;
+}
+
+.order-card h1 {
+  margin: 16px 0 4px;
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+}
+
+.order-card__amount {
+  margin: 0;
+  color: var(--muted);
+}
+
+.order-card__lead {
+  margin: 20px 0;
+}
+
+.order-card__actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.order-card__actions a.link-button {
+  text-decoration: none;
+  font-size: 0.95rem;
+}
+
+.delivery {
+  border-top: 1px solid var(--border);
+  padding-top: 20px;
+}
+
+.delivery h2 {
+  margin: 0 0 6px;
+  font-size: 1.15rem;
+}
+
+.delivery p {
+  margin: 0 0 6px;
+}
+
+.delivery .button {
+  margin-top: 12px;
+}
+
+.delivery--ticket {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 24px;
+  align-items: center;
+}
+
+.qr {
+  display: block;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #fff;
+}
+
+.ticket-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+}
+
+.ticket-code--small {
+  font-size: 0.85rem;
+}
+
+/* Minhas compras */
+.section-title {
+  font-size: 1.15rem;
+  margin: 36px 0 14px;
+}
+
+.owned-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.owned {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  text-decoration: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.owned .badge--course,
+.course-area .badge--course {
+  background: var(--course);
+}
+
+.owned .badge--ticket {
+  background: var(--ticket);
+}
+
+.owned--course:hover {
+  border-color: var(--accent);
+}
+
+.owned__cta {
+  color: var(--accent);
+  font-weight: 600;
+  margin-top: auto;
+}
+
+.owned--ticket {
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+}
+
+.owned--ticket > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.order-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.order-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.order-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+  text-decoration: none;
+}
+
+.order-row:hover {
+  background: #faf9f6;
+}
+
+.order-row__title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.order-row__title .muted {
+  font-size: 0.85rem;
+}
+
+.order-row__end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+/* Área do curso */
+.course-area {
+  padding-top: 32px;
+  max-width: 760px;
+}
+
+.course-area h1 {
+  font-size: clamp(1.6rem, 4vw, 2.2rem);
+  letter-spacing: -0.03em;
+  margin: 12px 0 4px;
+}
+
+.lessons {
+  list-style: none;
+  margin: 28px 0 12px;
+  padding: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.lesson {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+}
+
+.lesson + .lesson {
+  border-top: 1px solid var(--border);
+}
+
+.lesson__number {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--course);
+  color: var(--course-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.lesson__title {
+  flex: 1;
+}
+
+.lessons__note {
+  font-size: 0.85rem;
+}
+
+@media (max-width: 600px) {
+  .order {
+    margin-top: 24px;
+  }
+
+  .order-card {
+    padding: 24px 20px;
+  }
+
+  .delivery--ticket {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+  }
+
+  .order-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}

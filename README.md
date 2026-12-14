@@ -1,0 +1,121 @@
+# Checkout Cursos
+
+Loja de cursos e ingressos para estudar integração com pagamentos
+(Stripe para cartão e Mercado Pago para Pix) usando um gateway multi-provedor.
+
+## Etapas
+
+1. **Base**: API NestJS + Postgres + Prisma, catálogo e vitrine
+2. Login por link mágico (link no terminal ou Resend)
+3. Stripe: compra com cartão de teste e entrega do curso/ingresso
+4. Mercado Pago: Pix pela mesma interface de pagamento
+5. Webhooks locais (Stripe CLI e ngrok)
+6. Publicação
+
+## Stack
+
+| Parte | Tecnologia |
+|---|---|
+| API | NestJS 12, TypeScript (ES modules) |
+| Banco | Postgres (Neon) + Prisma ORM 7 |
+| Front | Next.js 16, TypeScript, CSS puro |
+
+> O Prisma está fixado na **v7** de propósito: o guia oficial do NestJS usa a v7,
+> e a v8 (que o `npm install prisma` puxa por padrão) muda os comandos.
+
+## Como rodar
+
+Pré-requisitos: Node 22+ (recomendado 24) e Docker.
+
+```bash
+# 1. Banco
+docker compose up -d
+
+# 2. API (http://localhost:3001)
+cd api
+cp .env.example .env
+npm install
+npx prisma migrate dev --name init
+npx prisma generate
+npx prisma db seed
+npm run start:dev
+
+# 3. Front (http://localhost:3000), em outro terminal
+cd web
+cp .env.example .env.local
+npm install
+npm run dev
+```
+
+No Windows (PowerShell), troque `cp` por `copy`.
+
+## Endpoints
+
+| Método | Rota | O que faz |
+|---|---|---|
+| GET | `/health` | Verifica se a API e o banco respondem |
+| GET | `/products` | Lista produtos ativos. Filtro opcional `?type=COURSE` ou `?type=TICKET` |
+| GET | `/products/:slug` | Detalhe de um produto |
+
+## Ver o banco
+
+```bash
+cd api
+npx prisma studio
+```
+
+## Etapa 2: login por link mágico
+
+O catálogo é aberto. O login só é pedido na hora de comprar:
+
+1. A pessoa informa o e-mail em `/entrar`.
+2. A API cria um token aleatório, guarda só o **hash** dele (`LoginToken`) e manda o link.
+   O link vale 15 minutos e funciona uma vez.
+3. O link abre `/entrar/verificar`, e o clique em **Entrar** troca o token por uma sessão
+   (`Session`, também guardada como hash). O botão existe porque alguns programas de e-mail
+   abrem links sozinhos para checar segurança, o que gastaria o link.
+4. A sessão fica num cookie `httpOnly` do Next. O navegador nunca lê o token; quem fala com a
+   API é o servidor do Next.
+
+### Rodar
+
+```bash
+cd api
+npx prisma migrate dev --name auth
+npx prisma generate
+npm run start:dev
+```
+
+### Onde o link aparece
+
+- Sem `RESEND_API_KEY` no `api/.env`: o link aparece no terminal da API.
+- Com `RESEND_API_KEY`: chega por e-mail. Sem domínio próprio verificado no Resend, ele só
+  entrega no e-mail da sua conta do Resend.
+
+### Endpoints novos
+
+| Método | Rota | O que faz |
+|---|---|---|
+| POST | `/auth/magic-link` | `{ email, redirectTo }` → manda o link |
+| POST | `/auth/verify` | `{ token }` → cria a sessão |
+| GET | `/auth/me` | Quem está logado (`Authorization: Bearer <sessão>`) |
+| POST | `/auth/logout` | Encerra a sessão |
+
+## Etapa 3: pagamento com cartão (Stripe)
+
+Fluxo: **Comprar** cria um pedido na API, a API cria uma Checkout Session no
+Stripe e devolve a página de pagamento. Depois de pagar, o Stripe manda a pessoa
+para `/pedidos/[id]`, e essa página pergunta ao Stripe se o pagamento entrou.
+
+- O redirect de sucesso **não** confirma nada: quem confirma é a consulta ao
+  provedor (e, na etapa 5, o webhook).
+- O preço vem do banco, nunca do navegador.
+- `markPaid` é idempotente: muda o status e entrega o produto numa transação só,
+  então rodar duas vezes não libera nada em dobro.
+- O Stripe é o primeiro provedor de uma interface `PaymentGateway`; o Mercado
+  Pago entra na etapa 4 sem mexer nos pedidos.
+
+Rotas novas da API (todas pedem login): `POST /orders`, `GET /orders`,
+`GET /orders/:id`, `GET /library/courses/:slug`.
+
+Cartão de teste: `4242 4242 4242 4242`, qualquer validade futura, qualquer CVC.

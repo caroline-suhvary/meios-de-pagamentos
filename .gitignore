@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.next/
+.env
+.env.local
+*.log
+api/src/generated/
+.DS_Store
+*.bak-etapa1
+*.bak-etapa2

@@ -7,11 +7,13 @@ export type Order = {
   id: string;
   status: OrderStatus;
   provider: "STRIPE" | "MERCADO_PAGO";
+  method: "CARD" | "PIX";
   amountCents: number;
   currency: string;
   createdAt: string;
   paidAt: string | null;
   checkoutUrl: string | null;
+  pix: { code: string; expiresAt: string } | null;
   product: {
     slug: string;
     type: ProductType;
@@ -40,10 +42,16 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   FAILED: "Falhou",
 };
 
-export const PROVIDER_LABEL: Record<Order["provider"], string> = {
-  STRIPE: "Cartão (Stripe)",
-  MERCADO_PAGO: "Pix (Mercado Pago)",
+const PROVIDER_NAME: Record<Order["provider"], string> = {
+  STRIPE: "Stripe",
+  MERCADO_PAGO: "Mercado Pago",
 };
+
+/** Ex.: "Pix (Stripe)", "Cartão (Stripe)". */
+export function paymentLabel(order: Pick<Order, "provider" | "method">) {
+  const method = order.method === "PIX" ? "Pix" : "Cartão";
+  return `${method} (${PROVIDER_NAME[order.provider]})`;
+}
 
 /** GET autenticado na API. null = sem login ou não encontrado. */
 async function authedGet<T>(path: string): Promise<T | null> {

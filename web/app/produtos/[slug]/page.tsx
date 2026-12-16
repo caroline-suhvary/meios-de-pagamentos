@@ -106,7 +106,7 @@ export default async function ProductPage({
                     Você já tem {ticketsHere} {ticketsHere === 1 ? "ingresso" : "ingressos"} deste evento.{" "}
                   </>
                 )}
-                Modo de teste: use o cartão 4242 4242 4242 4242.
+                Modo de teste: no cartão, use 4242 4242 4242 4242. No Pix, use o CPF 000.000.000-00.
               </p>
             </>
           )}

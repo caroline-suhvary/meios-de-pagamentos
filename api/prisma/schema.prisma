@@ -95,6 +95,11 @@ enum PaymentProvider {
   MERCADO_PAGO
 }
 
+enum PaymentMethod {
+  CARD
+  PIX
+}
+
 /// Um pedido = uma tentativa de compra de um produto.
 /// Preço e título são copiados do produto na hora da compra.
 model Order {
@@ -105,9 +110,14 @@ model Order {
   product      Product         @relation(fields: [productId], references: [id])
   status       OrderStatus     @default(PENDING)
   provider     PaymentProvider
+  /// Cartão ou Pix. O provedor de cada um é escolhido na API.
+  method       PaymentMethod   @default(CARD)
   /// Id do pagamento no provedor (no Stripe, o id da Checkout Session).
   providerRef  String?         @unique
   checkoutUrl  String?
+  /// Pix: código "copia e cola" (o mesmo que vai no QR code) e quando vence.
+  pixCode      String?
+  expiresAt    DateTime?
   amountCents  Int
   currency     String
   productTitle String

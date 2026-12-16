@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
-import { listMyOrders, PROVIDER_LABEL } from "@/lib/orders";
+import { listMyOrders, paymentLabel } from "@/lib/orders";
 import { formatDate, formatPrice } from "@/lib/format";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TicketQr } from "@/components/TicketQr";
@@ -76,7 +76,7 @@ export default async function MyPurchasesPage() {
                   <span className="order-row__title">
                     <strong>{o.product.title}</strong>
                     <span className="muted">
-                      {formatDate(o.createdAt)} · {PROVIDER_LABEL[o.provider]}
+                      {formatDate(o.createdAt)} · {paymentLabel(o)}
                     </span>
                   </span>
                   <span className="order-row__end">

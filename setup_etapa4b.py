@@ -1,112 +1,36 @@
 #!/usr/bin/env python3
 """
-Etapa 3 - Pagamento com cartão (Stripe, modo de teste)
+Etapa 4b - Pix pelo Stripe
 
-Rode na pasta principal do projeto (a que tem as pastas api/ e web/):
-  python setup_etapa3.py
+Rode na pasta principal do projeto (a que tem as pastas api/ e web/),
+depois do setup_etapa4.py:
+  python setup_etapa4b.py
 ou indique o caminho:
-  python setup_etapa3.py C:/caminho/do/projeto
+  python setup_etapa4b.py C:/caminho/do/projeto
 
 O que faz:
-  - api/: tabelas Order, Enrollment e Ticket; gateway de pagamento com o Stripe
-          como primeiro provedor (o Mercado Pago entra na etapa 4)
-          POST /orders, GET /orders, GET /orders/:id, GET /library/courses/:slug
-  - web/: botão Comprar de verdade, página do pedido (/pedidos/[id]) com
-          "Já paguei, verificar agora", Minhas compras com cursos, ingressos
-          (QR code) e histórico, e a área do curso (/meus-cursos/[slug])
+  - api/: o pedido ganha a forma de pagamento (CARD ou PIX). Cartão vai para
+          o Stripe; o Pix vai para o provedor de PIX_PROVIDER no api/.env:
+          STRIPE (padrão) ou MERCADO_PAGO. O código do Mercado Pago continua
+          no projeto, pronto para ser ligado depois.
+  - web/: "Pagar com Pix" abre o Pix na página do Stripe; a página do pedido
+          confirma sozinha quando o Pix é pago.
 
-Não mexe em .env, .env.local nem package.json (os pacotes novos você instala
-com npm, veja as instruções no final).
-Antes de trocar um arquivo, guarda uma cópia com final .bak-etapa2.
+Não mexe em .env, .env.local nem package.json, e não precisa de pacote novo.
+Antes de trocar um arquivo, guarda uma cópia com final .bak-etapa4.
 """
 import sys
 from pathlib import Path
 
+BAK = ".bak-etapa4"
 NEW = {}
-BAK = ".bak-etapa2"
 
-# =============================================================== API
-SCHEMA_ADDITION = r'''
-// ---------------------------------------------------------------- Pagamentos (etapa 3)
+NEW['api/src/payments/payment-provider.ts'] = r'''import type {
+  PaymentMethod,
+  PaymentProvider as ProviderId,
+} from "../generated/prisma/client.js";
 
-enum OrderStatus {
-  PENDING  // esperando o pagamento
-  PAID     // confirmado pelo provedor
-  EXPIRED  // o checkout venceu sem pagamento
-  FAILED   // não deu pra criar o pagamento
-}
-
-enum PaymentProvider {
-  STRIPE
-  MERCADO_PAGO
-}
-
-/// Um pedido = uma tentativa de compra de um produto.
-/// Preço e título são copiados do produto na hora da compra.
-model Order {
-  id           String          @id @default(cuid())
-  userId       String
-  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  productId    String
-  product      Product         @relation(fields: [productId], references: [id])
-  status       OrderStatus     @default(PENDING)
-  provider     PaymentProvider
-  /// Id do pagamento no provedor (no Stripe, o id da Checkout Session).
-  providerRef  String?         @unique
-  checkoutUrl  String?
-  amountCents  Int
-  currency     String
-  productTitle String
-  paidAt       DateTime?
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
-
-  enrollment Enrollment?
-  ticket     Ticket?
-
-  @@index([userId, createdAt])
-}
-
-/// Acesso a um curso. Uma pessoa tem no máximo um acesso por curso.
-model Enrollment {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  productId String
-  product   Product  @relation(fields: [productId], references: [id])
-  orderId   String   @unique
-  order     Order    @relation(fields: [orderId], references: [id])
-  createdAt DateTime @default(now())
-
-  @@unique([userId, productId])
-}
-
-/// Ingresso. O código vai dentro do QR code.
-model Ticket {
-  id        String   @id @default(cuid())
-  code      String   @unique
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  productId String
-  product   Product  @relation(fields: [productId], references: [id])
-  orderId   String   @unique
-  order     Order    @relation(fields: [orderId], references: [id])
-  createdAt DateTime @default(now())
-
-  @@index([productId])
-}
-'''
-
-API_ENV_ADDITION = r'''
-# Pagamento com cartão (etapa 3)
-# Chave secreta de TESTE do Stripe (começa com sk_test_).
-# Pegue em dashboard.stripe.com > Desenvolvedores > Chaves de API.
-STRIPE_SECRET_KEY=
-'''
-
-NEW["api/src/payments/payment-provider.ts"] = r'''import type { PaymentProvider as ProviderId } from "../generated/prisma/client.js";
-
-export type { ProviderId };
+export type { PaymentMethod, ProviderId };
 
 export type CheckoutInput = {
   orderId: string;
@@ -114,6 +38,8 @@ export type CheckoutInput = {
   amountCents: number;
   currency: string;
   email: string;
+  /** Cartão ou Pix. */
+  method: PaymentMethod;
   /** Para onde o provedor manda a pessoa depois de pagar. */
   returnUrl: string;
   /** Para onde vai quem desistir no meio. */
@@ -123,9 +49,14 @@ export type CheckoutInput = {
 export type CheckoutResult = {
   /** Id do pagamento no provedor, guardado no pedido. */
   providerRef: string;
-  /** Página de pagamento do provedor. */
+  /** Para onde mandar a pessoa: a página do provedor ou a nossa (Pix do Mercado Pago). */
   redirectUrl: string;
+  /** Só no Pix mostrado na nossa página: o código "copia e cola" e quando ele vence. */
+  pix?: { code: string; expiresAt: Date };
 };
+
+/** O que o pedido espera receber. Serve para conferir o valor pago. */
+export type ExpectedAmount = { amountCents: number; currency: string };
 
 export type ProviderStatus = "pending" | "paid" | "expired";
 
@@ -135,20 +66,35 @@ export type ProviderStatus = "pending" | "paid" | "expired";
  */
 export interface PaymentGateway {
   readonly id: ProviderId;
+  /** Formas de pagamento que este provedor atende. */
+  readonly methods: readonly PaymentMethod[];
   createCheckout(input: CheckoutInput): Promise<CheckoutResult>;
-  /** Pergunta ao provedor como está o pagamento. É a fonte da verdade. */
-  fetchStatus(providerRef: string): Promise<ProviderStatus>;
+  /**
+   * Pergunta ao provedor como está o pagamento. É a fonte da verdade.
+   * Só responde "paid" se o valor pago for o valor do pedido.
+   */
+  fetchStatus(providerRef: string, expected: ExpectedAmount): Promise<ProviderStatus>;
 }
 '''
 
-NEW["api/src/payments/stripe.gateway.ts"] = r'''import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+NEW['api/src/payments/stripe.gateway.ts'] = r'''import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Stripe from "stripe";
-import type { CheckoutInput, CheckoutResult, PaymentGateway, ProviderStatus } from "./payment-provider.js";
+import type {
+  CheckoutInput,
+  CheckoutResult,
+  ExpectedAmount,
+  PaymentGateway,
+  ProviderStatus,
+} from "./payment-provider.js";
+
+/** Quanto tempo a pessoa tem para pagar o Pix depois de gerar o código. */
+const PIX_EXPIRES_SECONDS = 30 * 60;
 
 @Injectable()
 export class StripeGateway implements PaymentGateway {
   readonly id = "STRIPE" as const;
+  readonly methods = ["CARD", "PIX"] as const;
   private readonly logger = new Logger("Stripe");
   private readonly client: Stripe | null;
 
@@ -163,19 +109,22 @@ export class StripeGateway implements PaymentGateway {
   private stripe(): Stripe {
     if (!this.client) {
       throw new ServiceUnavailableException(
-        "Pagamento com cartão ainda não configurado: coloque STRIPE_SECRET_KEY no api/.env e reinicie a API.",
+        "Pagamento com o Stripe ainda não configurado: coloque STRIPE_SECRET_KEY no api/.env e reinicie a API.",
       );
     }
     return this.client;
   }
 
   async createCheckout(input: CheckoutInput): Promise<CheckoutResult> {
+    const pix = input.method === "PIX";
     try {
       const session = await this.stripe().checkout.sessions.create(
         {
           mode: "payment",
-          // Só cartão aqui: o Pix vem pelo Mercado Pago (etapa 4).
-          allowed_payment_method_types: ["card"],
+          // Uma forma de pagamento por pedido: só cartão ou só Pix.
+          // O Pix precisa estar ativado no painel do Stripe e o preço em reais.
+          allowed_payment_method_types: [pix ? "pix" : "card"],
+          ...(pix ? { payment_method_options: { pix: { expires_after_seconds: PIX_EXPIRES_SECONDS } } } : {}),
           line_items: [
             {
               quantity: 1,
@@ -192,8 +141,9 @@ export class StripeGateway implements PaymentGateway {
           success_url: input.returnUrl,
           cancel_url: input.cancelUrl,
           locale: "pt-BR",
-          // O mínimo que o Stripe aceita: 30 minutos.
-          expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+          // O Stripe exige no mínimo 30 minutos. Usamos 35 de folga, porque o
+          // relógio do computador e o do Stripe nunca batem exatamente.
+          expires_at: Math.floor(Date.now() / 1000) + 35 * 60,
         },
         // Se a mesma chamada for repetida, o Stripe devolve a mesma sessão.
         { idempotencyKey: `checkout-${input.orderId}` },
@@ -201,63 +151,109 @@ export class StripeGateway implements PaymentGateway {
       if (!session.url) throw new Error("O Stripe não devolveu a página de pagamento.");
       return { providerRef: session.id, redirectUrl: session.url };
     } catch (err) {
-      throw this.translate(err);
+      throw this.translate(err, pix);
     }
   }
 
-  async fetchStatus(providerRef: string): Promise<ProviderStatus> {
+  async fetchStatus(providerRef: string, expected: ExpectedAmount): Promise<ProviderStatus> {
     try {
-      const session = await this.stripe().checkout.sessions.retrieve(providerRef);
-      if (session.payment_status === "paid" || session.payment_status === "no_payment_required") return "paid";
+      const session = await this.stripe().checkout.sessions.retrieve(providerRef, {
+        expand: ["payment_intent"],
+      });
+      if (session.payment_status === "paid") {
+        // Antes de entregar, confere se o valor bate com o do pedido.
+        const sameAmount =
+          session.amount_total === expected.amountCents &&
+          session.currency?.toLowerCase() === expected.currency.toLowerCase();
+        if (!sameAmount) {
+          this.logger.error(
+            `Sessão ${providerRef}: valor pago (${session.amount_total} ${session.currency}) diferente do esperado. Não vou liberar.`,
+          );
+          return "pending";
+        }
+        return "paid";
+      }
       if (session.status === "expired") return "expired";
+      if (session.status === "complete") {
+        // Pix: a pessoa gerou o código no Stripe, mas ainda não pagou
+        // (payment_status "unpaid"). Se o Pix venceu, o pagamento é cancelado
+        // e essa sessão não aceita mais pagamento.
+        const intent = typeof session.payment_intent === "object" ? session.payment_intent : null;
+        if (intent && (intent.status === "canceled" || intent.status === "requires_payment_method")) {
+          return "expired";
+        }
+      }
       return "pending";
     } catch (err) {
-      throw this.translate(err);
+      throw this.translate(err, false);
     }
   }
 
-  private translate(err: unknown) {
+  private translate(err: unknown, pix: boolean) {
     if (err instanceof ServiceUnavailableException) return err;
     const message = err instanceof Error ? err.message : String(err);
     this.logger.error(message);
+    if (pix && /pix|payment method|activated|eligible/i.test(message)) {
+      return new BadGatewayException(
+        "O Stripe não aceitou o Pix. Ative o Pix no painel do Stripe (em modo de teste): " +
+          `Configurações → Métodos de pagamento → Pix. Resposta do Stripe: ${message}`,
+      );
+    }
     return new BadGatewayException(`O Stripe recusou o pedido: ${message}`);
   }
 }
 '''
 
-NEW["api/src/payments/payments.service.ts"] = r'''import { BadRequestException, Injectable } from "@nestjs/common";
-import type { PaymentGateway, ProviderId } from "./payment-provider.js";
+NEW['api/src/payments/payments.service.ts'] = r'''import { BadRequestException, Injectable, Logger } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import type { PaymentGateway, PaymentMethod, ProviderId } from "./payment-provider.js";
+import { MercadoPagoGateway } from "./mercadopago.gateway.js";
 import { StripeGateway } from "./stripe.gateway.js";
 
-/** Escolhe o provedor certo para cada pedido. */
+const METHODS: readonly PaymentMethod[] = ["CARD", "PIX"];
+
+/**
+ * Escolhe o provedor de cada pedido.
+ * Cartão vai sempre para o Stripe. O Pix vai para quem estiver em
+ * PIX_PROVIDER no api/.env: STRIPE (padrão) ou MERCADO_PAGO.
+ */
 @Injectable()
 export class PaymentsService {
+  private readonly logger = new Logger("Pagamentos");
   private readonly gateways: Map<ProviderId, PaymentGateway>;
+  private readonly pixProvider: ProviderId;
 
-  constructor(stripe: StripeGateway) {
-    this.gateways = new Map<ProviderId, PaymentGateway>([[stripe.id, stripe]]);
+  constructor(stripe: StripeGateway, mercadoPago: MercadoPagoGateway, config: ConfigService) {
+    this.gateways = new Map<ProviderId, PaymentGateway>([
+      [stripe.id, stripe],
+      [mercadoPago.id, mercadoPago],
+    ]);
+    const pix = (config.get<string>("PIX_PROVIDER") ?? "").trim().toUpperCase();
+    this.pixProvider = pix === "MERCADO_PAGO" ? "MERCADO_PAGO" : "STRIPE";
+    this.logger.log(`Pix pelo ${this.pixProvider === "STRIPE" ? "Stripe" : "Mercado Pago"}`);
   }
 
+  /** Provedor de um pedido que já existe (para consultar o status). */
   get(id: unknown): PaymentGateway {
     const gateway = typeof id === "string" ? this.gateways.get(id as ProviderId) : undefined;
     if (!gateway) throw new BadRequestException("Forma de pagamento não disponível.");
     return gateway;
   }
+
+  /** Provedor para um pedido novo, pela forma de pagamento escolhida. */
+  forMethod(method: unknown): { gateway: PaymentGateway; method: PaymentMethod } {
+    if (typeof method !== "string" || !METHODS.includes(method as PaymentMethod)) {
+      throw new BadRequestException("Escolha uma forma de pagamento.");
+    }
+    const m = method as PaymentMethod;
+    const gateway = this.get(m === "CARD" ? "STRIPE" : this.pixProvider);
+    if (!gateway.methods.includes(m)) throw new BadRequestException("Forma de pagamento não disponível.");
+    return { gateway, method: m };
+  }
 }
 '''
 
-NEW["api/src/payments/payments.module.ts"] = r'''import { Module } from "@nestjs/common";
-import { PaymentsService } from "./payments.service.js";
-import { StripeGateway } from "./stripe.gateway.js";
-
-@Module({
-  providers: [PaymentsService, StripeGateway],
-  exports: [PaymentsService],
-})
-export class PaymentsModule {}
-'''
-
-NEW["api/src/orders/orders.service.ts"] = r'''import { ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
+NEW['api/src/orders/orders.service.ts'] = r'''import { ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { randomBytes } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -277,11 +273,14 @@ export type OrderDto = {
   id: string;
   status: OrderRow["status"];
   provider: OrderRow["provider"];
+  method: OrderRow["method"];
   amountCents: number;
   currency: string;
   createdAt: string;
   paidAt: string | null;
   checkoutUrl: string | null;
+  /** Pix ainda por pagar: código "copia e cola" e quando vence. */
+  pix: { code: string; expiresAt: string } | null;
   product: {
     slug: string;
     type: OrderRow["product"]["type"];
@@ -299,11 +298,16 @@ function toDto(o: OrderRow): OrderDto {
     id: o.id,
     status: o.status,
     provider: o.provider,
+    method: o.method,
     amountCents: o.amountCents,
     currency: o.currency,
     createdAt: o.createdAt.toISOString(),
     paidAt: o.paidAt?.toISOString() ?? null,
     checkoutUrl: o.status === "PENDING" ? o.checkoutUrl : null,
+    pix:
+      o.status === "PENDING" && o.pixCode && o.expiresAt
+        ? { code: o.pixCode, expiresAt: o.expiresAt.toISOString() }
+        : null,
     product: {
       slug: o.product.slug,
       type: o.product.type,
@@ -326,7 +330,7 @@ function ticketCode() {
 }
 
 // Um checkout pendente com menos que isso ainda pode ser reaproveitado
-// (o do Stripe vence em 30 minutos).
+// (o do Stripe vence em 35 minutos e o Pix em 30).
 const REUSE_PENDING_MS = 25 * 60 * 1000;
 
 @Injectable()
@@ -343,8 +347,8 @@ export class OrdersService {
   }
 
   /** Cria o pedido e o pagamento no provedor. O preço vem do banco, nunca do navegador. */
-  async create(user: AuthUser, productSlug: unknown, providerId: unknown) {
-    const gateway = this.payments.get(providerId);
+  async create(user: AuthUser, productSlug: unknown, paymentMethod: unknown) {
+    const { gateway, method } = this.payments.forMethod(paymentMethod);
     const product =
       typeof productSlug === "string"
         ? await this.prisma.product.findFirst({ where: { slug: productSlug, active: true } })
@@ -368,9 +372,12 @@ export class OrdersService {
         userId: user.id,
         productId: product.id,
         provider: gateway.id,
+        method,
         status: "PENDING",
         checkoutUrl: { not: null },
         createdAt: { gt: new Date(Date.now() - REUSE_PENDING_MS) },
+        // Pix: só reaproveita se ainda faltarem uns minutos para vencer.
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date(Date.now() + 5 * 60 * 1000) } }],
       },
       orderBy: { createdAt: "desc" },
     });
@@ -381,6 +388,7 @@ export class OrdersService {
         userId: user.id,
         productId: product.id,
         provider: gateway.id,
+        method,
         amountCents: product.priceCents,
         currency: product.currency,
         productTitle: product.title,
@@ -394,14 +402,20 @@ export class OrdersService {
         amountCents: product.priceCents,
         currency: product.currency,
         email: user.email,
+        method,
         returnUrl: `${this.webUrl}/pedidos/${order.id}`,
         cancelUrl: `${this.webUrl}/produtos/${product.slug}?cancelado=1`,
       });
       await this.prisma.order.update({
         where: { id: order.id },
-        data: { providerRef: checkout.providerRef, checkoutUrl: checkout.redirectUrl },
+        data: {
+          providerRef: checkout.providerRef,
+          checkoutUrl: checkout.redirectUrl,
+          pixCode: checkout.pix?.code ?? null,
+          expiresAt: checkout.pix?.expiresAt ?? null,
+        },
       });
-      this.logger.log(`Pedido ${order.id} criado (${gateway.id}, ${product.slug})`);
+      this.logger.log(`Pedido ${order.id} criado (${gateway.id}, ${method}, ${product.slug})`);
       return { orderId: order.id, redirectUrl: checkout.redirectUrl };
     } catch (err) {
       await this.prisma.order.update({ where: { id: order.id }, data: { status: "FAILED" } });
@@ -437,7 +451,10 @@ export class OrdersService {
   async sync(orderId: string) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order || order.status !== "PENDING" || !order.providerRef) return;
-    const status = await this.payments.get(order.provider).fetchStatus(order.providerRef);
+    const status = await this.payments.get(order.provider).fetchStatus(order.providerRef, {
+      amountCents: order.amountCents,
+      currency: order.currency,
+    });
     if (status === "paid") await this.markPaid(order.id);
     if (status === "expired") {
       await this.prisma.order.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "EXPIRED" } });
@@ -510,7 +527,7 @@ export class OrdersService {
 }
 '''
 
-NEW["api/src/orders/orders.controller.ts"] = r'''import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
+NEW['api/src/orders/orders.controller.ts'] = r'''import { Body, Controller, Get, Param, Post, UseGuards } from "@nestjs/common";
 import type { AuthUser } from "../auth/auth.service.js";
 import { CurrentUser, SessionGuard } from "../auth/session.guard.js";
 import { OrdersService } from "./orders.service.js";
@@ -520,10 +537,10 @@ import { OrdersService } from "./orders.service.js";
 export class OrdersController {
   constructor(private readonly orders: OrdersService) {}
 
-  /** Começa uma compra e devolve a página de pagamento do provedor. */
+  /** Começa uma compra. method: "CARD" ou "PIX". A API escolhe o provedor. */
   @Post("orders")
-  create(@CurrentUser() user: AuthUser, @Body() body: { productSlug?: unknown; provider?: unknown }) {
-    return this.orders.create(user, body?.productSlug, body?.provider);
+  create(@CurrentUser() user: AuthUser, @Body() body: { productSlug?: unknown; method?: unknown }) {
+    return this.orders.create(user, body?.productSlug, body?.method);
   }
 
   @Get("orders")
@@ -544,23 +561,7 @@ export class OrdersController {
 }
 '''
 
-NEW["api/src/orders/orders.module.ts"] = r'''import { Module } from "@nestjs/common";
-import { AuthModule } from "../auth/auth.module.js";
-import { PaymentsModule } from "../payments/payments.module.js";
-import { OrdersController } from "./orders.controller.js";
-import { OrdersService } from "./orders.service.js";
-
-@Module({
-  imports: [AuthModule, PaymentsModule],
-  controllers: [OrdersController],
-  providers: [OrdersService],
-  exports: [OrdersService],
-})
-export class OrdersModule {}
-'''
-
-# =============================================================== WEB
-NEW["web/lib/orders.ts"] = r'''import { API_URL, type ProductType } from "@/lib/api";
+NEW['web/lib/orders.ts'] = r'''import { API_URL, type ProductType } from "@/lib/api";
 import { getSessionToken } from "@/lib/auth";
 
 export type OrderStatus = "PENDING" | "PAID" | "EXPIRED" | "FAILED";
@@ -569,11 +570,13 @@ export type Order = {
   id: string;
   status: OrderStatus;
   provider: "STRIPE" | "MERCADO_PAGO";
+  method: "CARD" | "PIX";
   amountCents: number;
   currency: string;
   createdAt: string;
   paidAt: string | null;
   checkoutUrl: string | null;
+  pix: { code: string; expiresAt: string } | null;
   product: {
     slug: string;
     type: ProductType;
@@ -602,10 +605,16 @@ export const STATUS_LABEL: Record<OrderStatus, string> = {
   FAILED: "Falhou",
 };
 
-export const PROVIDER_LABEL: Record<Order["provider"], string> = {
-  STRIPE: "Cartão (Stripe)",
-  MERCADO_PAGO: "Pix (Mercado Pago)",
+const PROVIDER_NAME: Record<Order["provider"], string> = {
+  STRIPE: "Stripe",
+  MERCADO_PAGO: "Mercado Pago",
 };
+
+/** Ex.: "Pix (Stripe)", "Cartão (Stripe)". */
+export function paymentLabel(order: Pick<Order, "provider" | "method">) {
+  const method = order.method === "PIX" ? "Pix" : "Cartão";
+  return `${method} (${PROVIDER_NAME[order.provider]})`;
+}
 
 /** GET autenticado na API. null = sem login ou não encontrado. */
 async function authedGet<T>(path: string): Promise<T | null> {
@@ -633,7 +642,7 @@ export function getCourse(slug: string) {
 }
 '''
 
-NEW["web/app/checkout/actions.ts"] = r'''"use server";
+NEW['web/app/checkout/actions.ts'] = r'''"use server";
 
 import { redirect } from "next/navigation";
 import { API_URL } from "@/lib/api";
@@ -641,9 +650,19 @@ import { getSessionToken } from "@/lib/auth";
 
 export type CheckoutState = { error: string | null };
 
-/** Pede à API um pagamento e manda a pessoa para a página do provedor. */
+const METHODS = ["CARD", "PIX"] as const;
+
+/**
+ * Pede à API um pagamento e manda a pessoa para onde a API indicar:
+ * a página do Stripe (cartão ou Pix) ou a nossa página do pedido
+ * (Pix do Mercado Pago, se PIX_PROVIDER=MERCADO_PAGO na API).
+ */
 export async function startCheckout(_prev: CheckoutState, formData: FormData): Promise<CheckoutState> {
   const slug = String(formData.get("slug") ?? "");
+  const method = String(formData.get("method") ?? "");
+  if (!METHODS.includes(method as (typeof METHODS)[number])) {
+    return { error: "Escolha uma forma de pagamento." };
+  }
   const loginUrl = `/entrar?next=/produtos/${encodeURIComponent(slug)}`;
 
   const token = await getSessionToken();
@@ -654,7 +673,7 @@ export async function startCheckout(_prev: CheckoutState, formData: FormData): P
     res = await fetch(`${API_URL}/orders`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ productSlug: slug, provider: "STRIPE" }),
+      body: JSON.stringify({ productSlug: slug, method }),
     });
   } catch {
     return { error: "A API não respondeu. Confira se ela está rodando." };
@@ -671,89 +690,59 @@ export async function startCheckout(_prev: CheckoutState, formData: FormData): P
 }
 '''
 
-NEW["web/app/checkout/CheckoutForm.tsx"] = r'''"use client";
+NEW['web/app/checkout/CheckoutForm.tsx'] = r'''"use client";
 
 import { useActionState } from "react";
-import { SubmitButton } from "@/components/SubmitButton";
+import { useFormStatus } from "react-dom";
 import { startCheckout, type CheckoutState } from "./actions";
 
 const initial: CheckoutState = { error: null };
 
+type Method = "CARD" | "PIX";
+
+/** Botão que sabe se foi ele o clicado (o formulário tem dois). */
+function PayButton({ method, label, secondary }: { method: Method; label: string; secondary?: boolean }) {
+  const { pending, data } = useFormStatus();
+  const mine = pending && data?.get("method") === method;
+  return (
+    <button
+      type="submit"
+      name="method"
+      value={method}
+      disabled={pending}
+      className={secondary ? "button button--secondary" : "button"}
+    >
+      {mine ? (method === "PIX" ? "Gerando o Pix…" : "Abrindo o pagamento…") : label}
+    </button>
+  );
+}
+
 export function CheckoutForm({ slug }: { slug: string }) {
   const [state, action] = useActionState(startCheckout, initial);
   return (
-    <form action={action}>
+    <form action={action} className="pay-form">
       <input type="hidden" name="slug" value={slug} />
       {state.error && (
         <p className="form-error form-error--box" role="alert">
           {state.error}
         </p>
       )}
-      <SubmitButton pendingLabel="Abrindo o pagamento…">Comprar com cartão</SubmitButton>
+      <PayButton method="PIX" label="Pagar com Pix" />
+      <PayButton method="CARD" label="Pagar com cartão" secondary />
     </form>
   );
 }
 '''
 
-NEW["web/components/TicketQr.tsx"] = r'''import QRCode from "qrcode";
-
-/** QR code do ingresso, gerado no servidor. Dentro dele vai só o código. */
-export async function TicketQr({ code, size = 200 }: { code: string; size?: number }) {
-  const src = await QRCode.toDataURL(code, { width: size, margin: 1 });
-  return <img src={src} width={size} height={size} alt={`QR code do ingresso ${code}`} className="qr" />;
-}
-'''
-
-NEW["web/components/StatusBadge.tsx"] = r'''import { STATUS_LABEL, type OrderStatus } from "@/lib/orders";
-
-export function StatusBadge({ status }: { status: OrderStatus }) {
-  return <span className={`status status--${status.toLowerCase()}`}>{STATUS_LABEL[status]}</span>;
-}
-'''
-
-NEW["web/app/pedidos/[id]/CheckAgain.tsx"] = r'''"use client";
-
-import { useEffect, useState, useTransition } from "react";
-import { useRouter } from "next/navigation";
-
-const AUTO_TRIES = 20; // ~1 minuto conferindo sozinho
-
-/** Recarrega o pedido a cada 3s por um tempo, e oferece o botão "Já paguei". */
-export function CheckAgain() {
-  const router = useRouter();
-  const [checking, startCheck] = useTransition();
-  const [tries, setTries] = useState(0);
-
-  useEffect(() => {
-    if (tries >= AUTO_TRIES) return;
-    const timer = setTimeout(() => {
-      startCheck(() => router.refresh());
-      setTries((n) => n + 1);
-    }, 3000);
-    return () => clearTimeout(timer);
-  }, [tries, router]);
-
-  return (
-    <button
-      type="button"
-      className="button"
-      disabled={checking}
-      onClick={() => startCheck(() => router.refresh())}
-    >
-      {checking ? "Verificando…" : "Já paguei, verificar agora"}
-    </button>
-  );
-}
-'''
-
-NEW["web/app/pedidos/[id]/page.tsx"] = r'''import type { Metadata } from "next";
+NEW['web/app/pedidos/[id]/page.tsx'] = r'''import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
-import { getOrder, PROVIDER_LABEL, type Order } from "@/lib/orders";
+import { getOrder, paymentLabel, type Order } from "@/lib/orders";
 import { formatDate, formatPrice } from "@/lib/format";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TicketQr } from "@/components/TicketQr";
+import { PixPayment } from "@/components/PixPayment";
 import { CheckAgain } from "./CheckAgain";
 
 export const dynamic = "force-dynamic";
@@ -810,7 +799,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         </div>
         <h1>{order.product.title}</h1>
         <p className="order-card__amount">
-          {formatPrice(order.amountCents, order.currency)} · {PROVIDER_LABEL[order.provider]}
+          {formatPrice(order.amountCents, order.currency)} · {paymentLabel(order)}
         </p>
 
         {order.status === "PAID" && (
@@ -820,16 +809,30 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           </>
         )}
 
-        {order.status === "PENDING" && (
+        {order.status === "PENDING" && order.pix && (
+          <>
+            <p className="order-card__lead">Pague com Pix para liberar sua compra.</p>
+            <PixPayment code={order.pix.code} expiresAt={order.pix.expiresAt} />
+            <div className="order-card__actions">
+              {/* 200 x 3s = 10 minutos conferindo sozinho */}
+              <CheckAgain autoTries={200} />
+            </div>
+          </>
+        )}
+
+        {order.status === "PENDING" && !order.pix && (
           <>
             <p className="order-card__lead">
-              Estamos confirmando seu pagamento com o provedor. Isso costuma levar poucos segundos.
+              {order.method === "PIX"
+                ? "Assim que o Pix for pago, esta página confirma sozinha."
+                : "Estamos confirmando seu pagamento com o provedor. Isso costuma levar poucos segundos."}
             </p>
             <div className="order-card__actions">
-              <CheckAgain />
+              {/* Pix: a pessoa ainda vai abrir o banco, então confere por 10 minutos */}
+              <CheckAgain autoTries={order.method === "PIX" ? 200 : 20} />
               {order.checkoutUrl && (
                 <a href={order.checkoutUrl} className="link-button">
-                  Ainda não paguei, voltar para o pagamento
+                  {order.method === "PIX" ? "Ainda não paguei, voltar para o Pix" : "Ainda não paguei, voltar para o pagamento"}
                 </a>
               )}
             </div>
@@ -864,160 +867,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
 }
 '''
 
-NEW["web/app/minhas-compras/page.tsx"] = r'''import type { Metadata } from "next";
-import Link from "next/link";
-import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
-import { listMyOrders, PROVIDER_LABEL } from "@/lib/orders";
-import { formatDate, formatPrice } from "@/lib/format";
-import { StatusBadge } from "@/components/StatusBadge";
-import { TicketQr } from "@/components/TicketQr";
-
-export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Minhas compras · Checkout Cursos" };
-
-export default async function MyPurchasesPage() {
-  const user = await getCurrentUser();
-  if (!user) redirect("/entrar?next=/minhas-compras");
-
-  const orders = await listMyOrders();
-  const courses = orders.filter((o) => o.status === "PAID" && o.courseAccess);
-  const tickets = orders.filter((o) => o.status === "PAID" && o.ticket);
-
-  return (
-    <section className="account">
-      <h1>Minhas compras</h1>
-      <p className="account__email">Conectado como {user.email}</p>
-
-      {orders.length === 0 && (
-        <div className="notice">
-          <h2>Você ainda não tem compras</h2>
-          <p>
-            Seus cursos e ingressos aparecem aqui depois do pagamento. <Link href="/">Ver a vitrine</Link>
-          </p>
-        </div>
-      )}
-
-      {courses.length > 0 && (
-        <>
-          <h2 className="section-title">Cursos</h2>
-          <div className="owned-grid">
-            {courses.map((o) => (
-              <Link key={o.id} href={`/meus-cursos/${o.product.slug}`} className="owned owned--course">
-                <span className="badge badge--course">Curso</span>
-                <strong>{o.product.title}</strong>
-                <span className="owned__cta">Acessar curso →</span>
-              </Link>
-            ))}
-          </div>
-        </>
-      )}
-
-      {tickets.length > 0 && (
-        <>
-          <h2 className="section-title">Ingressos</h2>
-          <div className="owned-grid">
-            {tickets.map((o) => (
-              <div key={o.id} className="owned owned--ticket">
-                <TicketQr code={o.ticket!.code} size={132} />
-                <div>
-                  <span className="badge badge--ticket">Ingresso</span>
-                  <strong>{o.product.title}</strong>
-                  {o.product.eventDate && <span className="muted">{formatDate(o.product.eventDate)}</span>}
-                  <span className="ticket-code ticket-code--small">{o.ticket!.code}</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-
-      {orders.length > 0 && (
-        <>
-          <h2 className="section-title">Pedidos</h2>
-          <ul className="order-list">
-            {orders.map((o) => (
-              <li key={o.id}>
-                <Link href={`/pedidos/${o.id}`} className="order-row">
-                  <span className="order-row__title">
-                    <strong>{o.product.title}</strong>
-                    <span className="muted">
-                      {formatDate(o.createdAt)} · {PROVIDER_LABEL[o.provider]}
-                    </span>
-                  </span>
-                  <span className="order-row__end">
-                    <span>{formatPrice(o.amountCents, o.currency)}</span>
-                    <StatusBadge status={o.status} />
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </section>
-  );
-}
-'''
-
-NEW["web/app/meus-cursos/[slug]/page.tsx"] = r'''import type { Metadata } from "next";
-import Link from "next/link";
-import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
-import { getCourse } from "@/lib/orders";
-import { formatDate } from "@/lib/format";
-
-export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Meu curso · Checkout Cursos" };
-
-export default async function MyCoursePage({ params }: { params: Promise<{ slug: string }> }) {
-  const { slug } = await params;
-  const user = await getCurrentUser();
-  if (!user) redirect(`/entrar?next=/meus-cursos/${encodeURIComponent(slug)}`);
-
-  const course = await getCourse(slug);
-  if (!course) {
-    return (
-      <section className="account">
-        <div className="notice">
-          <h2>Você ainda não tem acesso a esse curso</h2>
-          <p>
-            O acesso é liberado assim que o pagamento é confirmado.{" "}
-            <Link href={`/produtos/${slug}`}>Ver o curso</Link>
-          </p>
-        </div>
-      </section>
-    );
-  }
-
-  return (
-    <section className="course-area">
-      <Link href="/minhas-compras" className="back">
-        ← Minhas compras
-      </Link>
-      <span className="badge badge--course">Seu curso</span>
-      <h1>{course.title}</h1>
-      <p className="product__summary">{course.summary}</p>
-      <p className="muted">
-        {course.instructor ? `${course.instructor} · ` : ""}acesso desde {formatDate(course.since)}
-      </p>
-
-      <ol className="lessons">
-        {course.lessons.map((l) => (
-          <li key={l.number} className="lesson">
-            <span className="lesson__number">{l.number}</span>
-            <span className="lesson__title">{l.title}</span>
-            {l.minutes && <span className="muted">{l.minutes} min</span>}
-          </li>
-        ))}
-      </ol>
-      <p className="muted lessons__note">As aulas são de exemplo: o foco deste projeto é a compra e a liberação do acesso.</p>
-    </section>
-  );
-}
-'''
-
-NEW["web/app/produtos/[slug]/page.tsx"] = r'''import Link from "next/link";
+NEW['web/app/produtos/[slug]/page.tsx'] = r'''import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ApiUnavailableError, getProduct, type Product } from "@/lib/api";
 import { formatDate, formatDuration, formatPrice } from "@/lib/format";
@@ -1125,7 +975,7 @@ export default async function ProductPage({
                     Você já tem {ticketsHere} {ticketsHere === 1 ? "ingresso" : "ingressos"} deste evento.{" "}
                   </>
                 )}
-                Modo de teste: use o cartão 4242 4242 4242 4242.
+                Modo de teste: no cartão, use 4242 4242 4242 4242. No Pix, use o CPF 000.000.000-00.
               </p>
             </>
           )}
@@ -1136,350 +986,47 @@ export default async function ProductPage({
 }
 '''
 
-CSS_ADDITION = r'''
-/* ---------------------------------------------------------------- Pagamentos (etapa 3) */
-.muted {
-  color: var(--muted);
-}
 
-.button--inline {
-  display: inline-block;
-  width: auto;
-  text-decoration: none;
-  text-align: center;
-}
+ENUM_OLD = "enum PaymentProvider {\n  STRIPE\n  MERCADO_PAGO\n}\n"
+ENUM_NEW = ENUM_OLD + "\nenum PaymentMethod {\n  CARD\n  PIX\n}\n"
+FIELD_OLD = "  provider     PaymentProvider\n"
+FIELD_NEW = FIELD_OLD + "  /// Cartão ou Pix. O provedor de cada um é escolhido na API.\n  method       PaymentMethod   @default(CARD)\n"
 
-a.button {
-  display: block;
-  text-align: center;
-  text-decoration: none;
-}
+MP_OLD = '  readonly id = "MERCADO_PAGO" as const;\n'
+MP_NEW = MP_OLD + '  readonly methods = ["PIX"] as const;\n'
 
-a.button.button--inline {
-  display: inline-block;
-}
+COMPRAS = "web/app/minhas-compras/page.tsx"
+COMPRAS_PATCHES = [
+    ('import { listMyOrders, PROVIDER_LABEL } from "@/lib/orders";',
+     'import { listMyOrders, paymentLabel } from "@/lib/orders";'),
+    ("{PROVIDER_LABEL[o.provider]}", "{paymentLabel(o)}"),
+]
 
-.buy-box__hint {
-  margin: 0 0 12px;
-}
+API_ENV_ADDITION = """
+# Quem faz o Pix (etapa 4b): STRIPE (padrão) ou MERCADO_PAGO
+# No Stripe, ative o Pix em Configurações > Métodos de pagamento (modo de teste).
+PIX_PROVIDER=STRIPE
+"""
 
-.status {
-  display: inline-block;
-  font-size: 0.78rem;
-  font-weight: 700;
-  padding: 3px 10px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
+README_ADDITION = """
+## Etapa 4b: Pix pelo Stripe
 
-.status--pending {
-  background: #fff4d6;
-  color: #8a5a00;
-}
+O Pix passou a sair pelo Stripe, na mesma conta do cartão. O pedido guarda a
+forma de pagamento (`CARD` ou `PIX`) e a API escolhe o provedor:
 
-.status--paid {
-  background: #dff5e6;
-  color: #17663a;
-}
+- Cartão: sempre Stripe.
+- Pix: `PIX_PROVIDER` no `api/.env`, `STRIPE` (padrão) ou `MERCADO_PAGO`.
+  O provedor do Mercado Pago (etapa 4) continua no código, pronto para ligar.
 
-.status--expired,
-.status--failed {
-  background: #efede6;
-  color: var(--muted);
-}
+No Stripe, o Pix abre na página de pagamento dele (Checkout), com
+`allowed_payment_method_types: ["pix"]` e validade de 30 minutos
+(`payment_method_options.pix.expires_after_seconds`). O Pix é assíncrono: a
+sessão fica `complete` com `payment_status: "unpaid"` até o Pix ser pago, e a
+página do pedido continua consultando o Stripe.
 
-/* Página do pedido */
-.order {
-  max-width: 620px;
-  margin: 48px auto 0;
-}
-
-.order-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  padding: 32px;
-  margin-bottom: 20px;
-}
-
-.order-card__head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  font-size: 0.9rem;
-}
-
-.order-card h1 {
-  margin: 16px 0 4px;
-  font-size: 1.6rem;
-  letter-spacing: -0.02em;
-}
-
-.order-card__amount {
-  margin: 0;
-  color: var(--muted);
-}
-
-.order-card__lead {
-  margin: 20px 0;
-}
-
-.order-card__actions {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 14px;
-}
-
-.order-card__actions a.link-button {
-  text-decoration: none;
-  font-size: 0.95rem;
-}
-
-.delivery {
-  border-top: 1px solid var(--border);
-  padding-top: 20px;
-}
-
-.delivery h2 {
-  margin: 0 0 6px;
-  font-size: 1.15rem;
-}
-
-.delivery p {
-  margin: 0 0 6px;
-}
-
-.delivery .button {
-  margin-top: 12px;
-}
-
-.delivery--ticket {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 24px;
-  align-items: center;
-}
-
-.qr {
-  display: block;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: #fff;
-}
-
-.ticket-code {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-weight: 700;
-  font-size: 1.05rem;
-  letter-spacing: 0.04em;
-}
-
-.ticket-code--small {
-  font-size: 0.85rem;
-}
-
-/* Minhas compras */
-.section-title {
-  font-size: 1.15rem;
-  margin: 36px 0 14px;
-}
-
-.owned-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 16px;
-}
-
-.owned {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 20px;
-  text-decoration: none;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.owned .badge--course,
-.course-area .badge--course {
-  background: var(--course);
-}
-
-.owned .badge--ticket {
-  background: var(--ticket);
-}
-
-.owned--course:hover {
-  border-color: var(--accent);
-}
-
-.owned__cta {
-  color: var(--accent);
-  font-weight: 600;
-  margin-top: auto;
-}
-
-.owned--ticket {
-  flex-direction: row;
-  align-items: center;
-  gap: 16px;
-}
-
-.owned--ticket > div {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  min-width: 0;
-}
-
-.order-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.order-list li + li {
-  border-top: 1px solid var(--border);
-}
-
-.order-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px;
-  padding: 14px 20px;
-  text-decoration: none;
-}
-
-.order-row:hover {
-  background: #faf9f6;
-}
-
-.order-row__title {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.order-row__title .muted {
-  font-size: 0.85rem;
-}
-
-.order-row__end {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  white-space: nowrap;
-}
-
-/* Área do curso */
-.course-area {
-  padding-top: 32px;
-  max-width: 760px;
-}
-
-.course-area h1 {
-  font-size: clamp(1.6rem, 4vw, 2.2rem);
-  letter-spacing: -0.03em;
-  margin: 12px 0 4px;
-}
-
-.lessons {
-  list-style: none;
-  margin: 28px 0 12px;
-  padding: 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.lesson {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 20px;
-}
-
-.lesson + .lesson {
-  border-top: 1px solid var(--border);
-}
-
-.lesson__number {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--course);
-  color: var(--course-ink);
-  font-size: 0.8rem;
-  font-weight: 700;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-}
-
-.lesson__title {
-  flex: 1;
-}
-
-.lessons__note {
-  font-size: 0.85rem;
-}
-
-@media (max-width: 600px) {
-  .order {
-    margin-top: 24px;
-  }
-
-  .order-card {
-    padding: 24px 20px;
-  }
-
-  .delivery--ticket {
-    grid-template-columns: 1fr;
-    justify-items: center;
-    text-align: center;
-  }
-
-  .order-row {
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-}
-'''
-
-README_ADDITION = r'''
-## Etapa 3: pagamento com cartão (Stripe)
-
-Fluxo: **Comprar** cria um pedido na API, a API cria uma Checkout Session no
-Stripe e devolve a página de pagamento. Depois de pagar, o Stripe manda a pessoa
-para `/pedidos/[id]`, e essa página pergunta ao Stripe se o pagamento entrou.
-
-- O redirect de sucesso **não** confirma nada: quem confirma é a consulta ao
-  provedor (e, na etapa 5, o webhook).
-- O preço vem do banco, nunca do navegador.
-- `markPaid` é idempotente: muda o status e entrega o produto numa transação só,
-  então rodar duas vezes não libera nada em dobro.
-- O Stripe é o primeiro provedor de uma interface `PaymentGateway`; o Mercado
-  Pago entra na etapa 4 sem mexer nos pedidos.
-
-Rotas novas da API (todas pedem login): `POST /orders`, `GET /orders`,
-`GET /orders/:id`, `GET /library/courses/:slug`.
-
-Cartão de teste: `4242 4242 4242 4242`, qualquer validade futura, qualquer CVC.
-'''
-
-APP_MODULE_IMPORT_OLD = 'import { AuthModule } from "./auth/auth.module.js";'
-APP_MODULE_IMPORT_NEW = 'import { AuthModule } from "./auth/auth.module.js";\nimport { OrdersModule } from "./orders/orders.module.js";'
+Teste: CPF `000.000.000-00`, depois o botão de simular a leitura do QR code,
+que abre uma página de teste do Stripe para aprovar ou deixar vencer o Pix.
+"""
 
 
 def backup_if_changed(path: Path, new_text: str) -> None:
@@ -1513,59 +1060,25 @@ def append_once(root: Path, rel: str, marker: str, text: str) -> None:
     print(f"  ok  {rel}")
 
 
-def patch_schema(root: Path) -> bool:
-    rel = "api/prisma/schema.prisma"
+def patch(root: Path, rel: str, pairs: list[tuple[str, str]], done_marker: str) -> bool:
+    """Troca trechos exatos de um arquivo. Para se não achar algum."""
     path = root / rel
-    text = path.read_text(encoding="utf-8")
-    if "model Order " in text:
+    if not path.exists():
+        print(f"  !!  {rel} não encontrado. Rodou o setup_etapa4.py antes?")
+        return False
+    text = path.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if done_marker in text:
         print(f"  --  {rel} já estava atualizado")
         return True
-    # Relações de volta em User e Product (o Prisma exige os dois lados).
-    user_old = "  sessions  Session[]\n}"
-    user_new = (
-        "  sessions  Session[]\n"
-        "  orders      Order[]\n"
-        "  enrollments Enrollment[]\n"
-        "  tickets     Ticket[]\n}"
-    )
-    product_old = "  @@index([type, active])\n}"
-    product_new = (
-        "  orders      Order[]\n"
-        "  enrollments Enrollment[]\n"
-        "  tickets     Ticket[]\n\n"
-        "  @@index([type, active])\n}"
-    )
-    if user_old not in text or product_old not in text:
-        print(f"  !!  {rel}: não reconheci os models User/Product. Me mande esse arquivo.")
-        return False
+    for old, new in pairs:
+        if text.count(old) != 1:
+            print(f"  !!  {rel}: não achei o trecho que eu precisava trocar. Me mande esse arquivo.")
+            return False
+        text = text.replace(old, new, 1)
     backup_if_changed(path, "")
-    text = text.replace(user_old, user_new, 1).replace(product_old, product_new, 1)
-    text = text.rstrip("\n") + "\n" + SCHEMA_ADDITION
     path.write_text(text, encoding="utf-8", newline="\n")
     print(f"  ok  {rel}")
     return True
-
-
-def patch_app_module(root: Path) -> None:
-    rel = "api/src/app.module.ts"
-    path = root / rel
-    text = path.read_text(encoding="utf-8")
-    if "OrdersModule" in text:
-        print(f"  --  {rel} já estava atualizado")
-        return
-    if APP_MODULE_IMPORT_OLD not in text or "AuthModule]" not in text:
-        print(f"  !!  {rel}: não achei o AuthModule. Rodou a etapa 2? Me mande esse arquivo.")
-        return
-    text = text.replace(APP_MODULE_IMPORT_OLD, APP_MODULE_IMPORT_NEW, 1)
-    text = text.replace("AuthModule]", "AuthModule, OrdersModule]", 1)
-    path.write_text(text, encoding="utf-8", newline="\n")
-    print(f"  ok  {rel}")
-
-
-def patch_readme(root: Path) -> None:
-    path = root / "README.md"
-    if path.exists():
-        append_once(root, "README.md", "## Etapa 3: pagamento com cartão", README_ADDITION)
 
 
 def main() -> None:
@@ -1576,50 +1089,54 @@ def main() -> None:
         print(f"Não achei as pastas api/ e web/ em {root}.")
         print("Rode este script na pasta principal do projeto, ou passe o caminho dela.")
         sys.exit(1)
-    if not (root / "api" / "src" / "auth" / "auth.service.ts").exists():
-        print("Não achei o login da etapa 2 (api/src/auth). Rode o setup_etapa2.py antes.")
+    if not (root / "api" / "src" / "payments" / "mercadopago.gateway.ts").exists():
+        print("Não achei a etapa 4 (api/src/payments/mercadopago.gateway.ts). Rode o setup_etapa4.py antes.")
         sys.exit(1)
 
     print(f"Atualizando {root}\n")
+    ok = True
     print("API")
-    if not patch_schema(root):
+    ok &= patch(root, "api/prisma/schema.prisma", [(ENUM_OLD, ENUM_NEW), (FIELD_OLD, FIELD_NEW)], "enum PaymentMethod")
+    ok &= patch(root, "api/src/payments/mercadopago.gateway.ts", [(MP_OLD, MP_NEW)], "readonly methods")
+    if not ok:
         sys.exit(1)
-    append_once(root, "api/.env.example", "STRIPE_SECRET_KEY", API_ENV_ADDITION)
+    append_once(root, "api/.env.example", "PIX_PROVIDER", API_ENV_ADDITION)
     for rel, text in NEW.items():
         if rel.startswith("api/"):
             write(root, rel, text)
-    patch_app_module(root)
 
     print("\nWeb")
+    if not patch(root, COMPRAS, COMPRAS_PATCHES, "paymentLabel"):
+        sys.exit(1)
     for rel, text in NEW.items():
         if rel.startswith("web/"):
             write(root, rel, text)
-    append_once(root, "web/app/globals.css", "Pagamentos (etapa 3)", CSS_ADDITION)
 
     print("\nREADME e .gitignore")
-    patch_readme(root)
+    if (root / "README.md").exists():
+        append_once(root, "README.md", "## Etapa 4b", README_ADDITION)
     append_once(root, ".gitignore", "*" + BAK, "*" + BAK + "\n")
 
     print(
         """
 Pronto. Agora:
 
-  1. Coloque no api/.env a linha (com a sua chave de teste do Stripe):
-       STRIPE_SECRET_KEY=sk_test_...
+  1. No painel do Stripe, em modo de teste: Configurações > Métodos de
+     pagamento > Pix > ativar.
 
-  2. Pare a API (Ctrl+C) e, dentro de api/, rode:
-       npm install stripe
-       npx prisma migrate dev --name pagamentos
+  2. No api/.env, acrescente a linha:
+       PIX_PROVIDER=STRIPE
+     (sem ela, o padrão já é STRIPE). Pode apagar MP_ACCESS_TOKEN e
+     MP_TEST_APPROVE se quiser; eles não atrapalham.
+
+  3. Pare a API (Ctrl+C) e, dentro de api/, rode:
+       npx prisma migrate dev --name forma_de_pagamento
        npx prisma generate
        npm run start:dev
 
-  3. Pare o front (Ctrl+C) e, dentro de web/, rode:
-       npm install qrcode
-       npm install -D @types/qrcode
-       npm run dev
-
-  4. Abra um produto, clique em "Comprar com cartão" e pague com
-     4242 4242 4242 4242 (validade futura, qualquer CVC).
+  4. O front pode continuar rodando. Abra um produto e clique em
+     "Pagar com Pix". Na página do Stripe, use o CPF 000.000.000-00 e
+     o botão de simular a leitura do QR code.
 """
     )
 

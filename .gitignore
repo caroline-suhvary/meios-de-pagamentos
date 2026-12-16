@@ -8,3 +8,7 @@ api/src/generated/
 .DS_Store
 *.bak-etapa1
 *.bak-etapa2
+*.bak-etapa3
+*.bak-etapa4
+.env*
+

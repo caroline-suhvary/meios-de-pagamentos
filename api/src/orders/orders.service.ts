@@ -18,11 +18,14 @@ export type OrderDto = {
   id: string;
   status: OrderRow["status"];
   provider: OrderRow["provider"];
+  method: OrderRow["method"];
   amountCents: number;
   currency: string;
   createdAt: string;
   paidAt: string | null;
   checkoutUrl: string | null;
+  /** Pix ainda por pagar: código "copia e cola" e quando vence. */
+  pix: { code: string; expiresAt: string } | null;
   product: {
     slug: string;
     type: OrderRow["product"]["type"];
@@ -40,11 +43,16 @@ function toDto(o: OrderRow): OrderDto {
     id: o.id,
     status: o.status,
     provider: o.provider,
+    method: o.method,
     amountCents: o.amountCents,
     currency: o.currency,
     createdAt: o.createdAt.toISOString(),
     paidAt: o.paidAt?.toISOString() ?? null,
     checkoutUrl: o.status === "PENDING" ? o.checkoutUrl : null,
+    pix:
+      o.status === "PENDING" && o.pixCode && o.expiresAt
+        ? { code: o.pixCode, expiresAt: o.expiresAt.toISOString() }
+        : null,
     product: {
       slug: o.product.slug,
       type: o.product.type,
@@ -67,7 +75,7 @@ function ticketCode() {
 }
 
 // Um checkout pendente com menos que isso ainda pode ser reaproveitado
-// (o do Stripe vence em 30 minutos).
+// (o do Stripe vence em 35 minutos e o Pix em 30).
 const REUSE_PENDING_MS = 25 * 60 * 1000;
 
 @Injectable()
@@ -84,8 +92,8 @@ export class OrdersService {
   }
 
   /** Cria o pedido e o pagamento no provedor. O preço vem do banco, nunca do navegador. */
-  async create(user: AuthUser, productSlug: unknown, providerId: unknown) {
-    const gateway = this.payments.get(providerId);
+  async create(user: AuthUser, productSlug: unknown, paymentMethod: unknown) {
+    const { gateway, method } = this.payments.forMethod(paymentMethod);
     const product =
       typeof productSlug === "string"
         ? await this.prisma.product.findFirst({ where: { slug: productSlug, active: true } })
@@ -109,9 +117,12 @@ export class OrdersService {
         userId: user.id,
         productId: product.id,
         provider: gateway.id,
+        method,
         status: "PENDING",
         checkoutUrl: { not: null },
         createdAt: { gt: new Date(Date.now() - REUSE_PENDING_MS) },
+        // Pix: só reaproveita se ainda faltarem uns minutos para vencer.
+        OR: [{ expiresAt: null }, { expiresAt: { gt: new Date(Date.now() + 5 * 60 * 1000) } }],
       },
       orderBy: { createdAt: "desc" },
     });
@@ -122,6 +133,7 @@ export class OrdersService {
         userId: user.id,
         productId: product.id,
         provider: gateway.id,
+        method,
         amountCents: product.priceCents,
         currency: product.currency,
         productTitle: product.title,
@@ -135,14 +147,20 @@ export class OrdersService {
         amountCents: product.priceCents,
         currency: product.currency,
         email: user.email,
+        method,
         returnUrl: `${this.webUrl}/pedidos/${order.id}`,
         cancelUrl: `${this.webUrl}/produtos/${product.slug}?cancelado=1`,
       });
       await this.prisma.order.update({
         where: { id: order.id },
-        data: { providerRef: checkout.providerRef, checkoutUrl: checkout.redirectUrl },
+        data: {
+          providerRef: checkout.providerRef,
+          checkoutUrl: checkout.redirectUrl,
+          pixCode: checkout.pix?.code ?? null,
+          expiresAt: checkout.pix?.expiresAt ?? null,
+        },
       });
-      this.logger.log(`Pedido ${order.id} criado (${gateway.id}, ${product.slug})`);
+      this.logger.log(`Pedido ${order.id} criado (${gateway.id}, ${method}, ${product.slug})`);
       return { orderId: order.id, redirectUrl: checkout.redirectUrl };
     } catch (err) {
       await this.prisma.order.update({ where: { id: order.id }, data: { status: "FAILED" } });
@@ -178,7 +196,10 @@ export class OrdersService {
   async sync(orderId: string) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId } });
     if (!order || order.status !== "PENDING" || !order.providerRef) return;
-    const status = await this.payments.get(order.provider).fetchStatus(order.providerRef);
+    const status = await this.payments.get(order.provider).fetchStatus(order.providerRef, {
+      amountCents: order.amountCents,
+      currency: order.currency,
+    });
     if (status === "paid") await this.markPaid(order.id);
     if (status === "expired") {
       await this.prisma.order.updateMany({ where: { id: order.id, status: "PENDING" }, data: { status: "EXPIRED" } });

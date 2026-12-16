@@ -2,10 +2,11 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
-import { getOrder, PROVIDER_LABEL, type Order } from "@/lib/orders";
+import { getOrder, paymentLabel, type Order } from "@/lib/orders";
 import { formatDate, formatPrice } from "@/lib/format";
 import { StatusBadge } from "@/components/StatusBadge";
 import { TicketQr } from "@/components/TicketQr";
+import { PixPayment } from "@/components/PixPayment";
 import { CheckAgain } from "./CheckAgain";
 
 export const dynamic = "force-dynamic";
@@ -62,7 +63,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         </div>
         <h1>{order.product.title}</h1>
         <p className="order-card__amount">
-          {formatPrice(order.amountCents, order.currency)} · {PROVIDER_LABEL[order.provider]}
+          {formatPrice(order.amountCents, order.currency)} · {paymentLabel(order)}
         </p>
 
         {order.status === "PAID" && (
@@ -72,16 +73,30 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
           </>
         )}
 
-        {order.status === "PENDING" && (
+        {order.status === "PENDING" && order.pix && (
+          <>
+            <p className="order-card__lead">Pague com Pix para liberar sua compra.</p>
+            <PixPayment code={order.pix.code} expiresAt={order.pix.expiresAt} />
+            <div className="order-card__actions">
+              {/* 200 x 3s = 10 minutos conferindo sozinho */}
+              <CheckAgain autoTries={200} />
+            </div>
+          </>
+        )}
+
+        {order.status === "PENDING" && !order.pix && (
           <>
             <p className="order-card__lead">
-              Estamos confirmando seu pagamento com o provedor. Isso costuma levar poucos segundos.
+              {order.method === "PIX"
+                ? "Assim que o Pix for pago, esta página confirma sozinha."
+                : "Estamos confirmando seu pagamento com o provedor. Isso costuma levar poucos segundos."}
             </p>
             <div className="order-card__actions">
-              <CheckAgain />
+              {/* Pix: a pessoa ainda vai abrir o banco, então confere por 10 minutos */}
+              <CheckAgain autoTries={order.method === "PIX" ? 200 : 20} />
               {order.checkoutUrl && (
                 <a href={order.checkoutUrl} className="link-button">
-                  Ainda não paguei, voltar para o pagamento
+                  {order.method === "PIX" ? "Ainda não paguei, voltar para o Pix" : "Ainda não paguei, voltar para o pagamento"}
                 </a>
               )}
             </div>

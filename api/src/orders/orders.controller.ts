@@ -8,10 +8,10 @@ import { OrdersService } from "./orders.service.js";
 export class OrdersController {
   constructor(private readonly orders: OrdersService) {}
 
-  /** Começa uma compra e devolve a página de pagamento do provedor. */
+  /** Começa uma compra. method: "CARD" ou "PIX". A API escolhe o provedor. */
   @Post("orders")
-  create(@CurrentUser() user: AuthUser, @Body() body: { productSlug?: unknown; provider?: unknown }) {
-    return this.orders.create(user, body?.productSlug, body?.provider);
+  create(@CurrentUser() user: AuthUser, @Body() body: { productSlug?: unknown; method?: unknown }) {
+    return this.orders.create(user, body?.productSlug, body?.method);
   }
 
   @Get("orders")

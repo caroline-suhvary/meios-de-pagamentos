@@ -119,3 +119,37 @@ Rotas novas da API (todas pedem login): `POST /orders`, `GET /orders`,
 `GET /orders/:id`, `GET /library/courses/:slug`.
 
 Cartão de teste: `4242 4242 4242 4242`, qualquer validade futura, qualquer CVC.
+
+## Etapa 4: Pix (Mercado Pago)
+
+Fluxo: **Pagar com Pix** cria o pedido na API, e a API cria uma *order* na
+Orders API do Mercado Pago. A resposta traz o código "copia e cola"; a página
+`/pedidos/[id]` mostra o QR code e consulta o Mercado Pago a cada 3 segundos.
+
+- Segundo provedor da interface `PaymentGateway`: os pedidos não mudaram.
+- Sem SDK: `fetch` direto na API REST, com `X-Idempotency-Key: pix-<pedido>`.
+- O Pix vence em 30 minutos (`expiration_time: PT30M`), pelo relógio do
+  Mercado Pago, não do nosso servidor.
+- Antes de liberar, a API confere se o valor pago é o valor do pedido (no
+  Stripe também).
+- Em teste, `MP_TEST_APPROVE=true` manda `payer.first_name = "APRO"`, e o
+  Mercado Pago aprova o Pix sozinho. Um Pix de teste não pode ser pago pelo app
+  do banco.
+
+## Etapa 4b: Pix pelo Stripe
+
+O Pix passou a sair pelo Stripe, na mesma conta do cartão. O pedido guarda a
+forma de pagamento (`CARD` ou `PIX`) e a API escolhe o provedor:
+
+- Cartão: sempre Stripe.
+- Pix: `PIX_PROVIDER` no `api/.env`, `STRIPE` (padrão) ou `MERCADO_PAGO`.
+  O provedor do Mercado Pago (etapa 4) continua no código, pronto para ligar.
+
+No Stripe, o Pix abre na página de pagamento dele (Checkout), com
+`allowed_payment_method_types: ["pix"]` e validade de 30 minutos
+(`payment_method_options.pix.expires_after_seconds`). O Pix é assíncrono: a
+sessão fica `complete` com `payment_status: "unpaid"` até o Pix ser pago, e a
+página do pedido continua consultando o Stripe.
+
+Teste: CPF `000.000.000-00`, depois o botão de simular a leitura do QR code,
+que abre uma página de teste do Stripe para aprovar ou deixar vencer o Pix.

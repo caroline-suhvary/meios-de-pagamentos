@@ -870,3 +870,75 @@ a.button.button--inline {
     gap: 6px;
   }
 }
+
+/* ---------------------------------------------------------------- Pix (etapa 4) */
+.pay-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.button--secondary {
+  background: var(--surface);
+  color: var(--accent);
+  border: 1.5px solid var(--accent);
+}
+
+.button--secondary:hover:not(:disabled) {
+  background: var(--course);
+}
+
+.pix {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 24px;
+  align-items: start;
+  border-top: 1px solid var(--border);
+  padding-top: 20px;
+  margin-bottom: 20px;
+}
+
+.pix__steps {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+
+.pix__label {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.pix__code {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.4;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #faf9f6;
+  color: var(--text);
+  resize: none;
+  word-break: break-all;
+  margin-bottom: 10px;
+}
+
+.pix__expires {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+}
+
+@media (max-width: 600px) {
+  .pix {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+
+  .pix__body {
+    width: 100%;
+  }
+}

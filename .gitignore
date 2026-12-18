@@ -11,4 +11,6 @@ api/src/generated/
 *.bak-etapa3
 *.bak-etapa4
 .env*
-
+.vercel
+*.bak-etapa4b
+*.bak-etapa5

@@ -5,6 +5,6 @@ import { StripeGateway } from "./stripe.gateway.js";
 
 @Module({
   providers: [PaymentsService, StripeGateway, MercadoPagoGateway],
-  exports: [PaymentsService],
+  exports: [PaymentsService, StripeGateway],
 })
 export class PaymentsModule {}

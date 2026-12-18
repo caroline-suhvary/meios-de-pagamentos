@@ -159,3 +159,15 @@ model Ticket {
 
   @@index([productId])
 }
+
+// ---------------------------------------------------------------- Webhooks (etapa 5)
+
+/// Cada aviso que um provedor mandou. Guardar o id do evento evita
+/// processar o mesmo aviso duas vezes (o Stripe reenvia quando não recebe 200).
+model WebhookEvent {
+  /// Id do evento no provedor (no Stripe, evt_...).
+  id         String          @id
+  provider   PaymentProvider
+  type       String
+  receivedAt DateTime        @default(now())
+}

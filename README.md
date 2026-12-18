@@ -9,8 +9,8 @@ Loja de cursos e ingressos para estudar integração com pagamentos
 2. Login por link mágico (link no terminal ou Resend)
 3. Stripe: compra com cartão de teste e entrega do curso/ingresso
 4. Mercado Pago: Pix pela mesma interface de pagamento
-5. Webhooks locais (Stripe CLI e ngrok)
-6. Publicação
+4b. Pix pelo Stripe (o Mercado Pago fica guardado)
+5. Webhook do Stripe e publicação na Vercel
 
 ## Stack
 
@@ -153,3 +153,60 @@ página do pedido continua consultando o Stripe.
 
 Teste: CPF `000.000.000-00`, depois o botão de simular a leitura do QR code,
 que abre uma página de teste do Stripe para aprovar ou deixar vencer o Pix.
+
+## Etapa 5: webhook do Stripe
+
+Até a etapa 4b, quem perguntava "já pagou?" era o nosso site. Com o webhook,
+o Stripe avisa a API sozinho: um `POST /webhooks/stripe` a cada evento.
+
+- **Assinatura**: o aviso chega com o cabeçalho `Stripe-Signature`. A API
+  confere com o segredo `STRIPE_WEBHOOK_SECRET` (`whsec_...`) usando o corpo
+  exatamente como chegou (`rawBody: true` no `main.ts`). Aviso sem assinatura
+  válida recebe 400.
+- **Eventos tratados**: `checkout.session.completed` (cartão já vem pago, Pix
+  ainda não), `checkout.session.async_payment_succeeded` (Pix pago),
+  `checkout.session.async_payment_failed` (Pix venceu) e
+  `checkout.session.expired`. O resto recebe 200 e é ignorado.
+- **Avisos repetidos**: o Stripe reenvia até receber 200. O id de cada evento
+  fica na tabela `WebhookEvent` (chave primária), e um evento repetido é
+  ignorado. Se o processamento falhar, o registro é apagado e a API responde
+  erro, para o Stripe tentar de novo.
+- **Sem confiar no aviso**: a API não usa o valor que vem no aviso. Ela
+  pergunta de novo ao Stripe e confere o valor, na mesma rotina do botão
+  "Já paguei" (`OrdersService.sync`). A consulta continua como plano B.
+
+### Testar no computador (opcional)
+
+Instale o [Stripe CLI](https://github.com/stripe/stripe-cli/releases), faça
+`stripe login` e deixe aberto:
+
+```bash
+stripe listen --forward-to localhost:3002/webhooks/stripe --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired
+```
+
+Ele mostra um `whsec_...`: coloque em `STRIPE_WEBHOOK_SECRET` no `api/.env` e
+reinicie a API.
+
+## Publicação (Vercel + Neon)
+
+Dois projetos na Vercel, do mesmo repositório:
+
+| Projeto | Root Directory | Preset |
+|---|---|---|
+| API | `api` | NestJS (detectado sozinho) |
+| Site | `web` | Next.js |
+
+- A API vira uma função da Vercel. O `postinstall` roda `prisma generate`,
+  porque o Prisma Client (`src/generated`) não vai para o Git.
+- As migrations rodam do computador (`npx prisma migrate deploy`), no mesmo
+  banco do Neon.
+- Na Vercel, use a URL **com pooling** do Neon (o host tem `-pooler`). No
+  computador, para as migrations, a URL direta.
+
+Variáveis da API: `DATABASE_URL`, `WEB_URL`, `STRIPE_SECRET_KEY`,
+`STRIPE_WEBHOOK_SECRET`, `PIX_PROVIDER` e, se usar, `RESEND_API_KEY` e
+`EMAIL_FROM`. Variável do site: `API_URL`.
+
+Webhook online: no painel do Stripe (modo de teste), crie um destino de
+webhook para `https://<api>.vercel.app/webhooks/stripe` com os quatro
+eventos acima. O `whsec_` desse destino é diferente do Stripe CLI.

@@ -1,4 +1,4 @@
-import { BadGatewayException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import { BadGatewayException, BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import Stripe from "stripe";
 import type {
@@ -18,10 +18,12 @@ export class StripeGateway implements PaymentGateway {
   readonly methods = ["CARD", "PIX"] as const;
   private readonly logger = new Logger("Stripe");
   private readonly client: Stripe | null;
+  private readonly webhookSecret: string;
 
   constructor(config: ConfigService) {
     const key = config.get<string>("STRIPE_SECRET_KEY")?.trim();
     this.client = key ? new Stripe(key) : null;
+    this.webhookSecret = (config.get<string>("STRIPE_WEBHOOK_SECRET") ?? "").trim();
     if (key && !key.startsWith("sk_test_")) {
       this.logger.warn("STRIPE_SECRET_KEY não é uma chave de teste (sk_test_). Cuidado: cobranças reais!");
     }
@@ -107,6 +109,26 @@ export class StripeGateway implements PaymentGateway {
       return "pending";
     } catch (err) {
       throw this.translate(err, false);
+    }
+  }
+
+  /**
+   * Confere se o aviso veio mesmo do Stripe (assinatura no cabeçalho
+   * Stripe-Signature, feita com o segredo whsec_) e devolve o evento.
+   * Precisa do corpo exatamente como chegou: qualquer espaço a mais muda a assinatura.
+   */
+  verifyWebhook(rawBody: Buffer, signature: string | undefined): Stripe.Event {
+    if (!this.webhookSecret) {
+      throw new ServiceUnavailableException(
+        "Webhook do Stripe não configurado: coloque STRIPE_WEBHOOK_SECRET (whsec_...) no api/.env e reinicie a API.",
+      );
+    }
+    if (!signature) throw new BadRequestException("Falta o cabeçalho Stripe-Signature.");
+    try {
+      return this.stripe().webhooks.constructEvent(rawBody, signature, this.webhookSecret);
+    } catch (err) {
+      this.logger.warn(`Aviso recusado: assinatura inválida (${err instanceof Error ? err.message : err})`);
+      throw new BadRequestException("Assinatura do webhook inválida.");
     }
   }
 

@@ -6,18 +6,24 @@ export class MailService {
   private readonly logger = new Logger("Mail");
   private readonly apiKey: string;
   private readonly from: string;
+  /** DEMO_LOGIN=true: site de demonstração, o link volta para a tela em vez de ir por e-mail. */
+  private readonly demo: boolean;
 
   constructor(config: ConfigService) {
     this.apiKey = (config.get<string>("RESEND_API_KEY") ?? "").trim();
     this.from = (config.get<string>("EMAIL_FROM") ?? "").trim() || "Checkout Cursos <onboarding@resend.dev>";
+    this.demo = (config.get<string>("DEMO_LOGIN") ?? "").trim().toLowerCase() === "true";
+    if (this.demo) this.logger.warn("DEMO_LOGIN=true: o link de acesso aparece na tela, sem e-mail.");
   }
 
   /** "email" quando o Resend está configurado; "console" quando o link só aparece no terminal. */
-  get mode(): "email" | "console" {
+  get mode(): "email" | "console" | "demo" {
+    if (this.demo) return "demo";
     return this.apiKey ? "email" : "console";
   }
 
   async sendMagicLink(to: string, url: string, minutes: number) {
+    if (this.demo) return; // o link vai na resposta da API
     if (!this.apiKey) {
       this.logger.log(`\n\n  Link de acesso para ${to} (vale ${minutes} minutos):\n  ${url}\n`);
       return;

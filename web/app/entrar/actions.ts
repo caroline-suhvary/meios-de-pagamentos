@@ -7,7 +7,7 @@ import { SESSION_COOKIE, safeNext } from "@/lib/auth";
 
 export type LoginState =
   | { status: "idle" }
-  | { status: "sent"; email: string; next: string; delivery: "email" | "console" }
+  | { status: "sent"; email: string; next: string; delivery: "email" | "console" | "demo"; demoPath?: string }
   | { status: "error"; message: string; email: string };
 
 export async function requestMagicLink(_prev: LoginState, formData: FormData): Promise<LoginState> {
@@ -31,8 +31,13 @@ export async function requestMagicLink(_prev: LoginState, formData: FormData): P
     return { status: "error", message: body?.message ?? "Não consegui enviar o link. Tente de novo.", email };
   }
 
-  const data = (await res.json()) as { delivery: "email" | "console" };
-  return { status: "sent", email, next, delivery: data.delivery };
+  // DEMO_LOGIN na API: o link vem na resposta e aparece na tela.
+  const data = (await res.json()) as { delivery: "email" | "console" | "demo"; demoPath?: string };
+  const demoPath =
+    data.delivery === "demo" && typeof data.demoPath === "string" && data.demoPath.startsWith("/entrar/verificar?token=")
+      ? data.demoPath
+      : undefined;
+  return { status: "sent", email, next, delivery: data.delivery, demoPath };
 }
 
 export async function verifyMagicLink(formData: FormData) {

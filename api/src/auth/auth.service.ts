@@ -41,7 +41,8 @@ export class AuthService {
     const recent = await this.prisma.loginToken.findFirst({
       where: { email, usedAt: null, createdAt: { gt: new Date(Date.now() - RESEND_COOLDOWN_SECONDS * 1000) } },
     });
-    if (recent) return { delivery: this.mail.mode };
+    // No modo demonstração (DEMO_LOGIN) não há e-mail para economizar: sempre gera um link novo.
+    if (recent && this.mail.mode !== "demo") return { delivery: this.mail.mode };
 
     const { token, hash } = newToken();
     const row = await this.prisma.loginToken.create({
@@ -60,6 +61,9 @@ export class AuthService {
     } catch (err) {
       await this.prisma.loginToken.delete({ where: { id: row.id } });
       throw err;
+    }
+    if (this.mail.mode === "demo") {
+      return { delivery: this.mail.mode, demoPath: `${url.pathname}${url.search}` };
     }
     return { delivery: this.mail.mode };
   }

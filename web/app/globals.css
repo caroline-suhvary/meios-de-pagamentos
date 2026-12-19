@@ -942,3 +942,19 @@ a.button.button--inline {
     width: 100%;
   }
 }
+
+/* Etapa 6: login em modo demonstração (DEMO_LOGIN) */
+.demo-badge {
+  display: inline-block;
+  margin: 0 0 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--ticket);
+  color: var(--ticket-ink);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.auth-sent .demo-hint {
+  margin-top: 16px;
+}

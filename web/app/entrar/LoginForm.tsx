@@ -8,6 +8,26 @@ const initial: LoginState = { status: "idle" };
 export function LoginForm({ next }: { next: string }) {
   const [state, action, pending] = useActionState(requestMagicLink, initial);
 
+  // DEMO_LOGIN na API: site de demonstração, o link aparece aqui em vez de ir por e-mail.
+  if (state.status === "sent" && state.delivery === "demo" && state.demoPath) {
+    return (
+      <div className="auth-sent" role="status">
+        <p className="demo-badge">Modo demonstração</p>
+        <h2>Seu link de acesso</h2>
+        <p>
+          Em um site real, este link iria para o e-mail <strong>{state.email}</strong>. Aqui ele aparece na tela
+          para você testar sem precisar de e-mail. Vale por 15 minutos e funciona uma vez.
+        </p>
+        <a className="button" href={state.demoPath}>
+          Abrir link de acesso
+        </a>
+        <p className="hint demo-hint">
+          É um site de testes: os pagamentos usam o modo de teste do Stripe e nenhum dinheiro de verdade é cobrado.
+        </p>
+      </div>
+    );
+  }
+
   if (state.status === "sent") {
     return (
       <div className="auth-sent" role="status">

@@ -12,4 +12,4 @@ async function bootstrap() {
   await app.listen(port);
   console.log(`API rodando em http://localhost:${port}`);
 }
-await bootstrap();
+void bootstrap();
